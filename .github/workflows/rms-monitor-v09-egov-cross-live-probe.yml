@@ -1,0 +1,56 @@
+name: RMS Monitor v0.9 e-Gov Cross Reference Live Probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  egov-cross-reference-live-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out test files
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check Python syntax
+        run: |
+          python3 -m py_compile rms_v09_egov_cross_live_probe.py
+          python3 -m py_compile test_rms_v09_egov_cross_live_probe.py
+
+      - name: Check fixture ZIP integrity
+        run: |
+          python3 -m zipfile -t rms_v09_egov_aggregation_fixtures.zip
+
+      - name: Run live probe offline safety tests
+        run: |
+          python3 -B -m unittest -v test_rms_v09_egov_cross_live_probe.py
+
+      - name: Run cross-reference regression tests
+        run: |
+          python3 -B -m unittest -v test_rms_v09_egov_cross_reference.py
+
+      - name: Run aggregation regression tests
+        run: |
+          python3 -B -m unittest -v test_rms_v09_egov_candidate_aggregation.py
+
+      - name: Run e-Gov API regression tests
+        run: |
+          python3 -B -m unittest -v test_rms_v09_egov_api_live_probe.py
+
+      - name: Run e-Gov cross-reference live probe
+        run: |
+          python3 -B rms_v09_egov_cross_live_probe.py
+
+      - name: Upload diagnostic results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: RMS-v09-egov-cross-live-probe
+          path: egov-cross-live-output/
+          if-no-files-found: warn
+          retention-days: 14
