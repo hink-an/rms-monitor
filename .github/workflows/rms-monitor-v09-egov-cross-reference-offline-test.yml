@@ -1,0 +1,39 @@
+name: RMS Monitor v0.9 e-Gov Cross Reference Offline Safety Test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  egov-cross-reference-offline-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Check out test files
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check Python syntax
+        run: |
+          python3 -m py_compile rms_v09_egov_cross_reference.py
+          python3 -m py_compile test_rms_v09_egov_cross_reference.py
+
+      - name: Check fixture ZIP integrity
+        run: |
+          python3 -m zipfile -t rms_v09_egov_aggregation_fixtures.zip
+
+      - name: Run cross-reference offline safety tests
+        run: |
+          python3 -B -m unittest -v test_rms_v09_egov_cross_reference.py
+
+      - name: Run aggregation regression tests
+        run: |
+          python3 -B -m unittest -v test_rms_v09_egov_candidate_aggregation.py
+
+      - name: Run e-Gov API regression tests
+        run: |
+          python3 -B -m unittest -v test_rms_v09_egov_api_live_probe.py
