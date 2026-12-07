@@ -1,0 +1,82 @@
+name: RMS Monitor v0.9 e-Gov Monitor Partition Live Test
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_day:
+        description: 'V1 update date (YYYYMMDD, JST; completed day only)'
+        required: true
+        type: string
+        default: '20261204'
+
+permissions:
+  contents: read
+
+jobs:
+  monitor-partition-live-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TARGET_DAY: ${{ inputs.target_day }}
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Check out test files
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Run bounded live probe and partition diagnostic
+        shell: bash
+        run: |
+          python3 -B - <<'PY'
+          import os, re, json, urllib.request
+          from datetime import date, datetime, timedelta, timezone
+          from pathlib import Path
+          import rms_v09_egov_cross_live_probe as probe
+          from rms_v09_egov_monitor_partition import diagnose, VERSION
+
+          day = os.environ['TARGET_DAY']
+          if not re.fullmatch(r'[0-9]{8}', day):
+              raise ValueError('INVALID_TARGET_DAY')
+          target = date(int(day[:4]), int(day[4:6]), int(day[6:]))
+          if target >= datetime.now(timezone(timedelta(hours=9))).date():
+              raise ValueError('TARGET_DAY_NOT_COMPLETED')
+          if VERSION != 'rms_v09_egov_monitor_partition_v03' or probe.MAX_IDS != 20:
+              raise RuntimeError('UNEXPECTED_PROTOTYPE_VERSION_OR_REQUEST_LIMIT')
+          probe.DAY = day
+          output = Path('egov-partition-live-output')
+          opener = urllib.request.build_opener(probe.NoRedirect())
+          report = probe.run(output, lambda path: probe.fetch(path, opener))
+          originals = {p.name: p.read_bytes() for p in output.glob('*.raw')}
+          result = diagnose(report, originals)
+          (output / 'partition.json').write_text(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False), encoding='utf-8')
+          for obj in (report, result):
+              if obj.get('status') != 'HOLD' or obj.get('human_approval_required') is not True:
+                  raise RuntimeError('FAIL_CLOSED_VIOLATION')
+              for key in ('comparison_allowed', 'notification_sent', 'rms_modified', 'legal_link_confirmed'):
+                  if obj.get(key) is not False:
+                      raise RuntimeError('UNSAFE_FLAG:' + key)
+          if result.get('tracking_closed') is not False:
+              raise RuntimeError('UNSAFE_TRACKING_CLOSURE')
+          summary = dict(status='HOLD', requested_day=day,
+                         requests=len(report['requests']),
+                         validated=sum(r['state']=='VALIDATED' for r in report['requests']),
+                         groups=len(result['groups']), unresolved=len(result['unresolved']),
+                         attribute_counts=result.get('attribute_counts', {}),
+                         coverage=result.get('coverage', {}),
+                         probe_issues=report['issues'], issues=result['issues'],
+                         acquisition_issues=result['acquisition_issues'])
+          (output / 'summary.json').write_text(json.dumps(summary, ensure_ascii=False, indent=2, allow_nan=False), encoding='utf-8')
+          print(json.dumps(summary, ensure_ascii=False, indent=2))
+          if result['acquisition_issues']:
+              raise SystemExit('ACQUISITION_INCOMPLETE: HOLD')
+          PY
+
+      - name: Upload original responses and diagnostic results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: RMS-v09-egov-monitor-partition-live-test
+          path: egov-partition-live-output/
+          if-no-files-found: warn
+          retention-days: 14
