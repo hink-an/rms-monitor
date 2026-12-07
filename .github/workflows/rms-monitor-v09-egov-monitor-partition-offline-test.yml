@@ -1,0 +1,54 @@
+name: RMS Monitor v0.9 e-Gov Monitor Partition Offline Test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  monitor-partition-offline-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      RMS_TEST_ARTIFACT: rms_v09_egov_partition_fixtures.zip
+      PYTHONDONTWRITEBYTECODE: "1"
+
+    steps:
+      - name: Check out test files
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check Python syntax
+        run: |
+          python3 -m py_compile rms_v09_egov_monitor_partition.py
+          python3 -m py_compile test_rms_v09_egov_monitor_partition.py
+          python3 -m py_compile test_additional_partition.py
+
+      - name: Check fixture ZIP integrity
+        run: |
+          python3 -m zipfile -t rms_v09_egov_aggregation_fixtures.zip
+          python3 -m zipfile -t "$RMS_TEST_ARTIFACT"
+
+      - name: Run all 72 safety and regression tests
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 -B -m unittest -v \
+            test_rms_v09_egov_monitor_partition.PartitionTests \
+            test_additional_partition.AdditionalTests \
+            test_rms_v09_egov_cross_live_probe.ProbeTests \
+            test_rms_v09_egov_cross_reference.CrossReferenceTests \
+            test_rms_v09_egov_candidate_aggregation.AggregationTests \
+            test_rms_v09_egov_api_live_probe.ProbeTests \
+            2>&1 | tee regression_result.txt
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: RMS-v09-egov-monitor-partition-offline-test
+          path: regression_result.txt
+          retention-days: 14
